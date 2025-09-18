@@ -1,0 +1,110 @@
+# AirPassengers - SOLUCIÓN (.R / .Rmd)
+# Requisitos: packages tseries (para adf.test) y, opcionalmente, ggplot2
+# install.packages("tseries"); install.packages("ggplot2")
+
+library(tseries)
+suppressWarnings({suppressMessages(library(ggplot2))})
+
+# 1) Carga del dataset --------------------------------------------------------
+data("AirPassengers")
+
+cat("Clase:", class(AirPassengers), "\n")
+print(summary(AirPassengers))
+cat("Inicio:", paste(start(AirPassengers), collapse = "-"), "\n")
+cat("Fin:", paste(end(AirPassengers), collapse = "-"), "\n")
+cat("Frecuencia:", frequency(AirPassengers), "(mensual)\n\n")
+
+# 2) Exploración inicial ------------------------------------------------------
+par(mfrow = c(1,1))
+plot(AirPassengers, main = "AirPassengers (1949-1960)", ylab = "Pasajeros", xlab = "Año")
+cat("Media:", mean(AirPassengers), " | Desv.Est.:", sd(AirPassengers), "\n\n")
+
+# 3) Tendencia y estacionalidad ----------------------------------------------
+# Log-transform (convierte estacionalidad multiplicativa en aditiva)
+ap_log <- log(AirPassengers)
+
+# Descomposición clásica
+decomp <- decompose(ap_log, type = "additive")
+par(mfrow = c(4,1), mar = c(3,4,2,1))
+plot(ap_log, main = "Serie (log)")
+plot(decomp$trend, main = "Tendencia")
+plot(decomp$seasonal, main = "Estacionalidad")
+plot(decomp$random, main = "Resto")
+
+cat("--- Observación ---\n",
+    "Tendencia creciente clara y patrón estacional anual (picos ~mitad de año).\n\n")
+
+# 4) Estacionariedad ----------------------------------------------------------
+par(mfrow = c(2,2), mar = c(3,3,2,1))
+acf(AirPassengers, main = "ACF (nivel)")
+pacf(AirPassengers, main = "PACF (nivel)")
+acf(ap_log, main = "ACF (log)")
+pacf(ap_log, main = "PACF (log)")
+
+cat("ADF test (nivel):\n")
+print(adf.test(AirPassengers))
+cat("\nADF test (log):\n")
+print(adf.test(ap_log))
+
+# Diferenciación si no es estacionaria
+ap_log_diff <- diff(ap_log, differences = 1)
+
+par(mfrow = c(3,2), mar = c(3,3,2,1))
+plot(ap_log_diff, main = "Diff( log(AP) )", ylab = "")
+acf(ap_log_diff, main = "ACF Diff")
+pacf(ap_log_diff, main = "PACF Diff")
+
+cat("\nADF test (log-diff):\n")
+print(adf.test(ap_log_diff))
+
+cat("\n--- Conclusión de estacionariedad ---\n",
+    "La serie en nivel no es estacionaria. Tras log y primera diferencia, la ADF suele rechazar raíz unitaria y ACF decae rápidamente.\n\n")
+
+# 5) Detección de valores atípicos -------------------------------------------
+# Outliers basados en residuos de la descomposición
+resid <- na.omit(decomp$random)
+z <- (resid - mean(resid, na.rm = TRUE)) / sd(resid, na.rm = TRUE)
+idx_out <- which(abs(z) > 3)  # umbral z > 3
+outlier_time <- time(resid)[idx_out]
+outlier_vals <- resid[idx_out]
+
+par(mfrow = c(1,1), mar = c(4,4,2,1))
+plot(AirPassengers, main = "AirPassengers con posibles atípicos (residuos |z|>3)",
+     ylab = "Pasajeros", xlab = "Año")
+if (length(idx_out) > 0) {
+  points(outlier_time, exp(resid[idx_out] + decomp$trend[!is.na(decomp$random)][idx_out] +
+                             decomp$seasonal[!is.na(decomp$random)][idx_out]),
+         pch = 19, col = "red")
+  legend("topleft", legend = "Posibles atípicos", pch = 19, col = "red", bty = "n")
+}
+
+# Boxplot estacional por mes
+par(mfrow = c(1,1))
+boxplot(AirPassengers ~ cycle(AirPassengers), col = "lightgray",
+        main = "Distribución mensual (estacionalidad)", xlab = "Mes", ylab = "Pasajeros")
+
+cat("--- Atípicos detectados (resumen) ---\n")
+if (length(idx_out) == 0) {
+  cat("No se detectaron valores con |z|>3 en los residuos de la descomposición.\n\n")
+} else {
+  print(data.frame(fecha = as.yearmon(outlier_time), z_score = z[idx_out]))
+  cat("\nLos atípicos suelen coincidir con picos/vales fuera del patrón estacional.\n\n")
+}
+
+# 6) Interpretación resumida --------------------------------------------------
+cat("=== RESUMEN ===\n",
+    "- Tendencia: clara alza a lo largo del periodo.\n",
+    "- Estacionalidad: patrón anual fuerte (mayor demanda en meses medios del año).\n",
+    "- Estacionariedad: en nivel no; tras log + diff, se aproxima a estacionaria (ADF).\n",
+    "- Atípicos: puntos aislados con residuos grandes respecto al patrón tendencia+estacionalidad.\n")
+
+# (Opcional) Visualización con ggplot2
+try({
+  df <- data.frame(
+    date = as.Date(time(AirPassengers)),
+    value = as.numeric(AirPassengers),
+    month = factor(cycle(AirPassengers), levels = 1:12)
+  )
+  ggplot(df, aes(date, value)) + geom_line() +
+    labs(title = "AirPassengers (línea de tiempo)", x = "Fecha", y = "Pasajeros")
+}, silent = TRUE)
